@@ -231,6 +231,23 @@ HTML_TEMPLATE = '''
             color: var(--debug-color);
             border: 1px solid var(--debug-border);
         }
+        .btn-link {
+            background: none;
+            border: none;
+            color: var(--primary-color);
+            padding: 0;
+            font-size: 14px;
+            cursor: pointer;
+            width: auto;
+            margin-top: 6px;
+            display: inline-block;
+            text-decoration: underline;
+            transition: color 0.3s ease;
+        }
+        .btn-link:hover {
+            background: none;
+            color: var(--primary-hover);
+        }
         .image-selector {
             margin-top: 20px;
         }
@@ -523,6 +540,7 @@ HTML_TEMPLATE = '''
                 <label for="url">URL</label>
                 <input type="url" id="url" name="url" required placeholder="https://example.com/article">
                 <button type="button" id="fetchMetadata">Fetch Metadata</button>
+                <button type="button" id="manualEntryToggle" class="btn-link">Enter manually instead</button>
             </div>
             
             <div class="loading" id="loading">
@@ -551,6 +569,12 @@ HTML_TEMPLATE = '''
                 <textarea id="content" name="content" placeholder="Your thoughts about this link..."></textarea>
             </div>
             
+            <div class="form-group" id="manualImageGroup" style="display: none;">
+                <label for="manualImageUrl">Image URL (optional)</label>
+                <input type="url" id="manualImageUrl" placeholder="https://example.com/image.jpg">
+                <p class="help-text">Paste a direct image URL to use as the featured image</p>
+            </div>
+
             <div class="image-selector" id="imageSelector" style="display: none;">
                 <label>Select Featured Image (optional)</label>
                 <button type="button" id="loadMoreImages" style="display: none; margin-bottom: 15px;">Load More Images</button>
@@ -609,6 +633,40 @@ HTML_TEMPLATE = '''
         // Initialize theme on page load
         document.addEventListener('DOMContentLoaded', initTheme);
         
+        {% if authenticated %}
+        let manualMode = false;
+
+        function toggleManualMode(forceOn) {
+            manualMode = forceOn !== undefined ? forceOn : !manualMode;
+            const fetchBtn = document.getElementById('fetchMetadata');
+            const toggleBtn = document.getElementById('manualEntryToggle');
+            const manualImageGroup = document.getElementById('manualImageGroup');
+            const imageSelector = document.getElementById('imageSelector');
+
+            if (manualMode) {
+                fetchBtn.style.display = 'none';
+                toggleBtn.textContent = 'Back to auto-fetch';
+                manualImageGroup.style.display = 'block';
+                imageSelector.style.display = 'none';
+            } else {
+                fetchBtn.style.display = '';
+                toggleBtn.textContent = 'Enter manually instead';
+                manualImageGroup.style.display = 'none';
+            }
+        }
+
+        document.getElementById('manualEntryToggle').addEventListener('click', () => toggleManualMode());
+
+        function showAlertWithManualOption(errorMessage) {
+            const alertDiv = document.createElement('div');
+            alertDiv.className = 'alert alert-error';
+            alertDiv.innerHTML = escapeHtml(errorMessage) +
+                '<br><button type="button" class="btn-link" onclick="toggleManualMode(true)" style="margin-top: 8px; color: inherit; font-weight: bold;">→ Switch to Manual Entry</button>';
+            document.getElementById('alerts').appendChild(alertDiv);
+            setTimeout(() => alertDiv.remove(), 10000);
+        }
+        {% endif %}
+
         {% if not authenticated %}
         document.getElementById('loginForm').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -780,7 +838,11 @@ HTML_TEMPLATE = '''
                 const data = await response.json();
                 
                 if (data.error) {
-                    showAlert(data.error, 'error');
+                    if (data.error.includes('403')) {
+                        showAlertWithManualOption(data.error);
+                    } else {
+                        showAlert(data.error, 'error');
+                    }
                 } else {
                     if (data.title) {
                         document.getElementById('title').value = data.title;
@@ -881,7 +943,9 @@ HTML_TEMPLATE = '''
                 source: document.getElementById('source').value,
                 excerpt: document.getElementById('excerpt').value,
                 content: document.getElementById('content').value,
-                image: document.querySelector('input[name="selectedImage"]:checked')?.value || null
+                image: manualMode
+                    ? (document.getElementById('manualImageUrl').value || null)
+                    : (document.querySelector('input[name="selectedImage"]:checked')?.value || null)
             };
             
             try {
@@ -913,6 +977,7 @@ HTML_TEMPLATE = '''
 
                     document.getElementById('linkForm').reset();
                     document.getElementById('imageSelector').style.display = 'none';
+                    if (manualMode) toggleManualMode(false);
                 }
             } catch (error) {
                 showAlert('Failed to create post: ' + error.message, 'error');
@@ -963,9 +1028,20 @@ def fetch_url_metadata(url):
     """Fetch metadata from URL including Open Graph data"""
     try:
         headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'DNT': '1',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+            'Sec-Fetch-Dest': 'document',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Site': 'none',
+            'Cache-Control': 'max-age=0',
         }
-        response = requests.get(url, headers=headers, timeout=10)
+        s = requests.Session()
+        response = s.get(url, headers=headers, timeout=10)
         response.raise_for_status()
         
         soup = BeautifulSoup(response.content, 'html.parser')
