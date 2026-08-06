@@ -1,0 +1,13 @@
+# /etc/systemd/system/hugo-post-autodeploy.service
+[Unit]
+Description=Check for and deploy new Hugo Post commits from GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/jelly/Documents/hugo_post
+ExecStart=/home/jelly/Documents/hugo_post/scripts/auto-deploy.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=hugo-post-autodeploy

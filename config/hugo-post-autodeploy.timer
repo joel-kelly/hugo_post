@@ -1,0 +1,11 @@
+# /etc/systemd/system/hugo-post-autodeploy.timer
+[Unit]
+Description=Poll GitHub for Hugo Post changes every 3 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
