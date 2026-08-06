@@ -856,6 +856,7 @@ HTML_TEMPLATE = '''
                         displayImages(data.images);
                         showAlert('Metadata fetched successfully!');
                     } else {
+                        document.getElementById('loadMoreImages').style.display = 'inline-block';
                         showAlert('Metadata fetched, but no images found. Try "Load More Images" for dynamic content.', 'warning');
                     }
                 }
