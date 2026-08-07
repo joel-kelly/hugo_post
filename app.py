@@ -275,9 +275,31 @@ HTML_TEMPLATE = '''
         .image-option.selected {
             border-color: var(--primary-color);
         }
+        .image-option:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: 2px;
+        }
         .image-option input[type="radio"] {
             position: absolute;
             opacity: 0;
+        }
+        .image-check {
+            position: absolute;
+            top: 6px;
+            right: 6px;
+            width: 22px;
+            height: 22px;
+            border-radius: 50%;
+            background-color: var(--primary-color);
+            color: #fff;
+            font-size: 14px;
+            line-height: 1;
+            display: none;
+            align-items: center;
+            justify-content: center;
+        }
+        .image-option.selected .image-check {
+            display: flex;
         }
         .loading {
             display: none;
@@ -577,7 +599,9 @@ HTML_TEMPLATE = '''
 
             <div class="image-selector" id="imageSelector" style="display: none;">
                 <label>Select Featured Image (optional)</label>
+                <p class="help-text">Click an image to select it. Click it again to deselect.</p>
                 <button type="button" id="loadMoreImages" style="display: none; margin-bottom: 15px;">Load More Images</button>
+                <button type="button" id="clearImageSelection" class="btn-link" style="display: none; margin-bottom: 15px;">Clear selection</button>
                 <div class="image-grid" id="imageGrid"></div>
             </div>
 
@@ -906,30 +930,74 @@ HTML_TEMPLATE = '''
             }
         });
         
+        function setImageSelection(option) {
+            // Selecting is exclusive; clicking the already-selected option clears it.
+            const shouldSelect = option !== null && !option.classList.contains('selected');
+
+            document.querySelectorAll('.image-option').forEach(el => {
+                el.classList.remove('selected');
+                el.setAttribute('aria-pressed', 'false');
+                el.querySelector('input').checked = false;
+            });
+
+            if (shouldSelect) {
+                option.classList.add('selected');
+                option.setAttribute('aria-pressed', 'true');
+                option.querySelector('input').checked = true;
+            }
+
+            const clearButton = document.getElementById('clearImageSelection');
+            clearButton.style.display = shouldSelect ? 'inline-block' : 'none';
+        }
+
         function displayImages(images) {
             const imageGrid = document.getElementById('imageGrid');
             imageGrid.innerHTML = '';
-            
+
             images.forEach((img, index) => {
                 const div = document.createElement('div');
                 div.className = 'image-option';
-                div.innerHTML = `
-                    <input type="radio" name="selectedImage" value="${img}" id="img${index}">
-                    <label for="img${index}">
-                        <img src="${img}" alt="Option ${index + 1}" loading="lazy">
-                    </label>
-                `;
-                div.addEventListener('click', () => {
-                    document.querySelectorAll('.image-option').forEach(el => el.classList.remove('selected'));
-                    div.classList.add('selected');
-                    div.querySelector('input').checked = true;
+                div.tabIndex = 0;
+                div.setAttribute('role', 'button');
+                div.setAttribute('aria-pressed', 'false');
+
+                // Built via the DOM rather than innerHTML so image URLs containing
+                // quotes can't break out of the attribute.
+                const input = document.createElement('input');
+                input.type = 'radio';
+                input.name = 'selectedImage';
+                input.value = img;
+                input.id = `img${index}`;
+                input.tabIndex = -1;
+
+                const thumb = document.createElement('img');
+                thumb.src = img;
+                thumb.alt = `Option ${index + 1}`;
+                thumb.loading = 'lazy';
+
+                const check = document.createElement('span');
+                check.className = 'image-check';
+                check.setAttribute('aria-hidden', 'true');
+                check.textContent = '✓';
+
+                div.append(input, thumb, check);
+
+                div.addEventListener('click', () => setImageSelection(div));
+                div.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        setImageSelection(div);
+                    }
                 });
                 imageGrid.appendChild(div);
             });
-            
+
+            setImageSelection(null);
             document.getElementById('imageSelector').style.display = 'block';
             document.getElementById('loadMoreImages').style.display = 'inline-block';
         }
+
+        document.getElementById('clearImageSelection').addEventListener('click', () => setImageSelection(null));
         
         document.getElementById('linkForm').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -977,6 +1045,7 @@ HTML_TEMPLATE = '''
                     }
 
                     document.getElementById('linkForm').reset();
+                    setImageSelection(null);
                     document.getElementById('imageSelector').style.display = 'none';
                     if (manualMode) toggleManualMode(false);
                 }
