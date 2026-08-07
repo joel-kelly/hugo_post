@@ -279,7 +279,7 @@ HTML_TEMPLATE = '''
             outline: 2px solid var(--primary-color);
             outline-offset: 2px;
         }
-        .image-option input[type="radio"] {
+        .image-option input[type="checkbox"] {
             position: absolute;
             opacity: 0;
         }
@@ -287,12 +287,15 @@ HTML_TEMPLATE = '''
             position: absolute;
             top: 6px;
             right: 6px;
-            width: 22px;
+            min-width: 22px;
             height: 22px;
-            border-radius: 50%;
+            padding: 0 6px;
+            box-sizing: border-box;
+            border-radius: 11px;
             background-color: var(--primary-color);
             color: #fff;
-            font-size: 14px;
+            font-size: 13px;
+            font-weight: bold;
             line-height: 1;
             display: none;
             align-items: center;
@@ -300,6 +303,21 @@ HTML_TEMPLATE = '''
         }
         .image-option.selected .image-check {
             display: flex;
+        }
+        .image-featured-label {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            padding: 2px 0;
+            background-color: var(--primary-color);
+            color: #fff;
+            font-size: 11px;
+            text-align: center;
+            display: none;
+        }
+        .image-option.featured .image-featured-label {
+            display: block;
         }
         .loading {
             display: none;
@@ -598,8 +616,8 @@ HTML_TEMPLATE = '''
             </div>
 
             <div class="image-selector" id="imageSelector" style="display: none;">
-                <label>Select Featured Image (optional)</label>
-                <p class="help-text">Click an image to select it. Click it again to deselect.</p>
+                <label>Select Images (optional)</label>
+                <p class="help-text">Click an image to select it, click it again to deselect. Select more than one to add a gallery &mdash; the first image you pick becomes the featured image and the rest are added to the post body in the order you picked them.</p>
                 <button type="button" id="loadMoreImages" style="display: none; margin-bottom: 15px;">Load More Images</button>
                 <button type="button" id="clearImageSelection" class="btn-link" style="display: none; margin-bottom: 15px;">Clear selection</button>
                 <div class="image-grid" id="imageGrid"></div>
@@ -672,6 +690,7 @@ HTML_TEMPLATE = '''
                 toggleBtn.textContent = 'Back to auto-fetch';
                 manualImageGroup.style.display = 'block';
                 imageSelector.style.display = 'none';
+                clearImageSelection();
             } else {
                 fetchBtn.style.display = '';
                 toggleBtn.textContent = 'Enter manually instead';
@@ -765,7 +784,7 @@ HTML_TEMPLATE = '''
             const source = document.getElementById('source').value;
             const excerpt = document.getElementById('excerpt').value;
             const content = document.getElementById('content').value;
-            const selectedImage = document.querySelector('input[name="selectedImage"]:checked')?.value;
+            const images = collectSelectedImages();
 
             if (!url || !title) {
                 showAlert('Please enter at least a URL and title to preview', 'error');
@@ -796,14 +815,19 @@ HTML_TEMPLATE = '''
             }
 
             // Add featured image if selected
-            if (selectedImage) {
-                previewHTML += `<img src="${escapeHtml(selectedImage)}" alt="Featured image" class="preview-image">`;
+            if (images.length > 0) {
+                previewHTML += `<img src="${escapeHtml(images[0])}" alt="Featured image" class="preview-image">`;
             }
 
             // Add excerpt if provided
             if (excerpt) {
                 previewHTML += `<div class="preview-excerpt">${escapeHtml(excerpt)}</div>`;
             }
+
+            // Remaining images render from the post body, below the featured image
+            images.slice(1).forEach((image, index) => {
+                previewHTML += `<img src="${escapeHtml(image)}" alt="Image ${index + 2}" class="preview-image">`;
+            });
 
             // Add content if provided
             if (content) {
@@ -930,24 +954,51 @@ HTML_TEMPLATE = '''
             }
         });
         
-        function setImageSelection(option) {
-            // Selecting is exclusive; clicking the already-selected option clears it.
-            const shouldSelect = option !== null && !option.classList.contains('selected');
+        // Selected image URLs, in the order the user picked them. The first is
+        // the featured image; the rest are appended to the post body.
+        let selectedImages = [];
 
+        function renderImageSelection() {
             document.querySelectorAll('.image-option').forEach(el => {
-                el.classList.remove('selected');
-                el.setAttribute('aria-pressed', 'false');
-                el.querySelector('input').checked = false;
+                const input = el.querySelector('input');
+                const position = selectedImages.indexOf(input.value);
+                const isSelected = position !== -1;
+
+                el.classList.toggle('selected', isSelected);
+                el.classList.toggle('featured', position === 0);
+                el.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+                input.checked = isSelected;
+                el.querySelector('.image-check').textContent = isSelected ? String(position + 1) : '';
             });
 
-            if (shouldSelect) {
-                option.classList.add('selected');
-                option.setAttribute('aria-pressed', 'true');
-                option.querySelector('input').checked = true;
-            }
+            document.getElementById('clearImageSelection').style.display =
+                selectedImages.length > 0 ? 'inline-block' : 'none';
+        }
 
-            const clearButton = document.getElementById('clearImageSelection');
-            clearButton.style.display = shouldSelect ? 'inline-block' : 'none';
+        function toggleImageSelection(option) {
+            const url = option.querySelector('input').value;
+            const position = selectedImages.indexOf(url);
+
+            if (position === -1) {
+                selectedImages.push(url);
+            } else {
+                selectedImages.splice(position, 1);
+            }
+            renderImageSelection();
+        }
+
+        function clearImageSelection() {
+            selectedImages = [];
+            renderImageSelection();
+        }
+
+        // Manual mode still supports a single pasted URL
+        function collectSelectedImages() {
+            if (manualMode) {
+                const manualUrl = document.getElementById('manualImageUrl').value.trim();
+                return manualUrl ? [manualUrl] : [];
+            }
+            return selectedImages.slice();
         }
 
         function displayImages(images) {
@@ -964,7 +1015,7 @@ HTML_TEMPLATE = '''
                 // Built via the DOM rather than innerHTML so image URLs containing
                 // quotes can't break out of the attribute.
                 const input = document.createElement('input');
-                input.type = 'radio';
+                input.type = 'checkbox';
                 input.name = 'selectedImage';
                 input.value = img;
                 input.id = `img${index}`;
@@ -978,26 +1029,33 @@ HTML_TEMPLATE = '''
                 const check = document.createElement('span');
                 check.className = 'image-check';
                 check.setAttribute('aria-hidden', 'true');
-                check.textContent = '✓';
 
-                div.append(input, thumb, check);
+                const featuredLabel = document.createElement('span');
+                featuredLabel.className = 'image-featured-label';
+                featuredLabel.textContent = 'Featured';
 
-                div.addEventListener('click', () => setImageSelection(div));
+                div.append(input, thumb, check, featuredLabel);
+
+                div.addEventListener('click', () => toggleImageSelection(div));
                 div.addEventListener('keydown', (event) => {
                     if (event.key === 'Enter' || event.key === ' ') {
                         event.preventDefault();
-                        setImageSelection(div);
+                        toggleImageSelection(div);
                     }
                 });
                 imageGrid.appendChild(div);
             });
 
-            setImageSelection(null);
+            // "Load More Images" re-renders the grid, so drop any selection
+            // whose thumbnail is no longer on screen.
+            selectedImages = selectedImages.filter(url => images.includes(url));
+            renderImageSelection();
+
             document.getElementById('imageSelector').style.display = 'block';
             document.getElementById('loadMoreImages').style.display = 'inline-block';
         }
 
-        document.getElementById('clearImageSelection').addEventListener('click', () => setImageSelection(null));
+        document.getElementById('clearImageSelection').addEventListener('click', clearImageSelection);
         
         document.getElementById('linkForm').addEventListener('submit', async (e) => {
             e.preventDefault();
@@ -1012,9 +1070,7 @@ HTML_TEMPLATE = '''
                 source: document.getElementById('source').value,
                 excerpt: document.getElementById('excerpt').value,
                 content: document.getElementById('content').value,
-                image: manualMode
-                    ? (document.getElementById('manualImageUrl').value || null)
-                    : (document.querySelector('input[name="selectedImage"]:checked')?.value || null)
+                images: collectSelectedImages()
             };
             
             try {
@@ -1045,7 +1101,7 @@ HTML_TEMPLATE = '''
                     }
 
                     document.getElementById('linkForm').reset();
-                    setImageSelection(null);
+                    clearImageSelection();
                     document.getElementById('imageSelector').style.display = 'none';
                     if (manualMode) toggleManualMode(false);
                 }
@@ -1291,6 +1347,18 @@ def fetch_url_metadata_with_playwright(url):
     except Exception as e:
         return {'error': f'Playwright scraping failed: {str(e)}'}
 
+def image_extension(image_url):
+    """Pick an output extension for an image URL, ignoring any query string"""
+    path = urllib.parse.urlparse(image_url).path.lower()
+    return '.png' if path.endswith('.png') else '.jpg'
+
+
+def image_filename_for(slug, index, image_url):
+    """First image keeps the bare slug; later ones get a -2, -3, ... suffix"""
+    suffix = '' if index == 0 else f'-{index + 1}'
+    return f"{slug}{suffix}{image_extension(image_url)}"
+
+
 def download_and_process_image(image_url, filename):
     """Download and process image"""
     request_id = int(time.time() * 1000)  # Simple request ID for tracking
@@ -1413,11 +1481,17 @@ def create_post():
         return jsonify({'error': 'GitHub token not configured'}), 500
     
     data = request.json
-    
+
+    # Images arrive as a list; older clients sent a single 'image' string
+    images = data.get('images') or ([data['image']] if data.get('image') else [])
+    if isinstance(images, str):
+        images = [images]
+    images = [url for url in images if url]
+
     # Generate request ID for tracking
     request_id = int(time.time() * 1000)
-    logger.info(f"[{request_id}] Post creation request - Title: '{data.get('title', 'No title')}', Has image: {bool(data.get('image'))}")
-    
+    logger.info(f"[{request_id}] Post creation request - Title: '{data.get('title', 'No title')}', Image count: {len(images)}")
+
     # Check if this is a YouTube URL
     is_youtube = is_youtube_url(data['url'])
     youtube_id = extract_youtube_id(data['url']) if is_youtube else None
@@ -1439,35 +1513,37 @@ date: {date}
 externalLink: "{data['url']}"
 sourceUrl: "{data.get('source', '')}"'''
     
-    logger.info(f"[{request_id}] Processing post - Title: {data['title']}, Slug: {slug}, Image URL: {data.get('image', 'None')}")
-    
-    image_filename = None
-    image_data = None
-    if data.get('image'):
-        # Process and save image
-        logger.info(f"[{request_id}] Starting image processing for URL: {data['image']}")
+    logger.info(f"[{request_id}] Processing post - Title: {data['title']}, Slug: {slug}, Image URLs: {images or 'None'}")
+
+    # (filename, bytes) per image, in selection order. bytes is None in debug mode.
+    processed_images = []
+    for index, image_url in enumerate(images):
+        logger.info(f"[{request_id}] Starting image processing {index + 1}/{len(images)} for URL: {image_url}")
         try:
-            ext = '.jpg'
-            if data['image'].lower().endswith('.png'):
-                ext = '.png'
-            image_filename = f"{slug}{ext}"
+            image_filename = image_filename_for(slug, index, image_url)
             logger.info(f"[{request_id}] Generated image filename: {image_filename}")
-            
+
             if not DEBUG_MODE:
                 # Download and process image
                 logger.info(f"[{request_id}] Downloading and processing image (production mode)")
-                image_data = download_and_process_image(data['image'], image_filename)
+                image_data = download_and_process_image(image_url, image_filename)
                 logger.info(f"[{request_id}] Image processing completed successfully")
             else:
                 logger.info(f"[{request_id}] Skipping image download (debug mode)")
-            
-            front_matter += f'\nfeaturedImage: "/images/{image_filename}"'
-            logger.info(f"[{request_id}] Added featuredImage field to front matter")
+                image_data = None
+
+            processed_images.append((image_filename, image_data))
         except Exception as e:
             logger.error(f"[{request_id}] Image processing failed - Error: {str(e)}")
             logger.error(f"[{request_id}] Post creation aborted due to image processing failure")
             return jsonify({'error': f'Failed to process image: {str(e)}'}), 500
-    
+
+    # Only the first image is the featured image; the rest go in the post body,
+    # which keeps the Hugo templates unchanged.
+    if processed_images:
+        front_matter += f'\nfeaturedImage: "/images/{processed_images[0][0]}"'
+        logger.info(f"[{request_id}] Added featuredImage field to front matter")
+
     # Add excerpt if provided (independent of image)
     if data.get('excerpt'):
         front_matter += f'\nexcerpt: "{data["excerpt"]}"'
@@ -1481,11 +1557,18 @@ sourceUrl: "{data.get('source', '')}"'''
     if is_youtube and youtube_id:
         logger.info(f"[{request_id}] Adding YouTube embed for video ID: {youtube_id}")
         content += f'\n{{{{< youtube "{youtube_id}" >}}}}\n'
-    
+
+    # Additional images render from the body, below the featured image
+    if len(processed_images) > 1:
+        alt_text = data['title'].replace('[', '').replace(']', '')
+        logger.info(f"[{request_id}] Adding {len(processed_images) - 1} additional image(s) to post body")
+        for image_filename, _ in processed_images[1:]:
+            content += f'\n![{alt_text}](/images/{image_filename})\n'
+
     # Add user commentary if provided
     if data.get('content'):
         content += f"\n{data['content']}"
-    
+
     # In debug mode, just return the generated content
     if DEBUG_MODE:
         logger.info(f"[{request_id}] Debug mode - returning generated content without GitHub upload")
@@ -1494,8 +1577,10 @@ sourceUrl: "{data.get('source', '')}"'''
             'filename': filename,
             'debug_content': content
         }
-        if image_filename:
-            response['image_info'] = f"/static/images/{image_filename}"
+        if processed_images:
+            response['image_info'] = ', '.join(
+                f"/static/images/{name}" for name, _ in processed_images
+            )
         logger.info(f"[{request_id}] Post creation completed successfully (debug mode)")
         return jsonify(response)
     
@@ -1525,8 +1610,14 @@ sourceUrl: "{data.get('source', '')}"'''
         repo.create_file(file_path, commit_message, content)
         logger.info(f"[{request_id}] Markdown file created successfully")
         
-        # Upload image if provided
-        if image_filename and image_data:
+        # Upload images if provided
+        if not processed_images:
+            logger.info(f"[{request_id}] No image to upload")
+        for image_filename, image_data in processed_images:
+            if not image_data:
+                logger.warning(f"[{request_id}] Image filename generated ({image_filename}) but no image data processed - this indicates a bug")
+                continue
+
             image_path = f"static/images/{image_filename}"
             logger.info(f"[{request_id}] Uploading image to GitHub: {image_path}")
             try:
@@ -1543,12 +1634,6 @@ sourceUrl: "{data.get('source', '')}"'''
                     branch="main"
                 )
                 logger.info(f"[{request_id}] Image uploaded successfully")
-        elif image_filename and not image_data:
-            logger.warning(f"[{request_id}] Image filename generated ({image_filename}) but no image data processed - this indicates a bug")
-        elif data.get('image') and not image_filename:
-            logger.warning(f"[{request_id}] Image URL provided ({data.get('image')}) but no filename generated - this indicates a bug")
-        else:
-            logger.info(f"[{request_id}] No image to upload")
         
         # Generate GitHub file URL
         github_url = f"https://github.com/{GITHUB_REPO}/blob/main/content/links/{filename}"
