@@ -12,7 +12,7 @@ import urllib.parse
 from bs4 import BeautifulSoup
 from werkzeug.utils import secure_filename
 import base64
-from github import Github
+from github import Github, InputGitTreeElement
 import secrets
 from dotenv import load_dotenv
 from playwright.sync_api import sync_playwright
@@ -1589,7 +1589,9 @@ sourceUrl: "{data.get('source', '')}"'''
         logger.info(f"[{request_id}] Connecting to GitHub repository: {GITHUB_REPO}")
         g = Github(GITHUB_TOKEN)
         repo = g.get_repo(GITHUB_REPO)
-        
+        branch = repo.default_branch
+        branch_ref = repo.get_git_ref(f"heads/{branch}")
+
         # Create the markdown file
         file_path = f"content/links/{filename}"
         commit_message = f"Add link: {data['title']}"
@@ -1605,12 +1607,13 @@ sourceUrl: "{data.get('source', '')}"'''
             # File doesn't exist, which is what we want
             pass
         
-        # Create the post
-        logger.info(f"[{request_id}] Creating markdown file: {file_path}")
-        repo.create_file(file_path, commit_message, content)
-        logger.info(f"[{request_id}] Markdown file created successfully")
-        
-        # Upload images if provided
+        # The markdown and its images go up as one commit. Committing them
+        # separately publishes the post before its images exist, so a build
+        # triggered in between renders it with broken image links.
+        tree_elements = [
+            InputGitTreeElement(path=file_path, mode='100644', type='blob', content=content)
+        ]
+
         if not processed_images:
             logger.info(f"[{request_id}] No image to upload")
         for image_filename, image_data in processed_images:
@@ -1619,24 +1622,31 @@ sourceUrl: "{data.get('source', '')}"'''
                 continue
 
             image_path = f"static/images/{image_filename}"
-            logger.info(f"[{request_id}] Uploading image to GitHub: {image_path}")
             try:
-                # Check if image already exists
+                # Leave an existing image alone; the post still points at it
                 existing_image = repo.get_contents(image_path)
                 logger.warning(f"[{request_id}] Image already exists in repository: {image_path}")
+                continue
             except:
-                # Image doesn't exist, create it
-                logger.info(f"[{request_id}] Creating new image file in repository: {image_path}")
-                repo.create_file(
-                    image_path,
-                    f"Add image for: {data['title']}",
-                    image_data,
-                    branch="main"
-                )
-                logger.info(f"[{request_id}] Image uploaded successfully")
-        
+                pass
+
+            # Binary content can't go in a tree element directly, so upload it
+            # as a blob first and reference the resulting sha.
+            logger.info(f"[{request_id}] Creating blob for image: {image_path}")
+            blob = repo.create_git_blob(base64.b64encode(image_data).decode(), 'base64')
+            tree_elements.append(
+                InputGitTreeElement(path=image_path, mode='100644', type='blob', sha=blob.sha)
+            )
+
+        logger.info(f"[{request_id}] Committing {len(tree_elements)} file(s) to {branch} in a single commit")
+        base_commit = repo.get_git_commit(branch_ref.object.sha)
+        new_tree = repo.create_git_tree(tree_elements, base_commit.tree)
+        new_commit = repo.create_git_commit(commit_message, new_tree, [base_commit])
+        branch_ref.edit(new_commit.sha)
+        logger.info(f"[{request_id}] Commit {new_commit.sha} pushed successfully")
+
         # Generate GitHub file URL
-        github_url = f"https://github.com/{GITHUB_REPO}/blob/main/content/links/{filename}"
+        github_url = f"https://github.com/{GITHUB_REPO}/blob/{branch}/content/links/{filename}"
 
         logger.info(f"[{request_id}] Post creation completed successfully - File: {filename}")
         return jsonify({
