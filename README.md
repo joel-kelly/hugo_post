@@ -33,6 +33,7 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for detailed deployment instruction
 ## Features
 
 - 📱 Mobile-friendly interface
+- 🔖 Bookmarklet that fills in the form from the page you're on
 - 🔍 Auto-fetches page metadata (title, images)
 - 🖼️ Image selection and automatic optimization
 - 📝 Support for excerpts and commentary
@@ -72,6 +73,10 @@ hugo_post/
 3. Select an image (optional)
 4. Add your commentary
 5. Click "Create Post"
+
+Or use the bookmarklet, which does steps 1 and 2 in your own browser. It works on
+pages that block the server, and any text you select becomes the excerpt. Open
+"Set up the bookmarklet" below the form to add it on a computer or iPhone.
 
 In production mode, this creates a markdown file in `content/links/` and uploads any selected images to `static/images/`.
 
