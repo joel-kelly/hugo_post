@@ -34,6 +34,9 @@ logger = logging.getLogger(__name__)
 app = Flask(__name__)
 app.secret_key = os.environ.get('FLASK_SECRET_KEY', secrets.token_hex(32))
 app.permanent_session_lifetime = timedelta(days=180)
+# A link can prefill the form, so other sites must not be able to show the
+# signed-in app in a frame and trick a click on Create Post.
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 
 # Configuration
 API_TOKEN = os.environ.get('LINK_POSTER_TOKEN', 'change-this-token-in-production')
@@ -41,6 +44,7 @@ GITHUB_TOKEN = os.environ.get('GITHUB_TOKEN')
 GITHUB_REPO = os.environ.get('GITHUB_REPO', 'your-username/your-repo')
 MAX_IMAGE_WIDTH = 1200
 JPEG_QUALITY = 85
+USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 DEBUG_MODE = os.environ.get('DEBUG_MODE', 'false').lower() == 'true'
 
 # HTML Template
@@ -337,6 +341,24 @@ HTML_TEMPLATE = '''
             0% { transform: rotate(0deg); }
             100% { transform: rotate(360deg); }
         }
+        .bookmarklet-setup {
+            margin: 30px 0 20px;
+        }
+        .bookmarklet-setup summary {
+            cursor: pointer;
+            font-weight: 600;
+        }
+        .bookmarklet-setup li {
+            margin-bottom: 8px;
+        }
+        .bookmarklet-link {
+            display: inline-block;
+            padding: 8px 14px;
+            border: 1px solid var(--primary-color);
+            border-radius: 5px;
+            color: var(--text-color);
+            text-decoration: none;
+        }
         .help-text {
             font-size: 14px;
             color: var(--text-muted);
@@ -629,6 +651,21 @@ HTML_TEMPLATE = '''
             </div>
         </form>
         
+        <details class="bookmarklet-setup">
+            <summary>Set up the bookmarklet</summary>
+            <p>It opens this form with the page you're on filled in. Select some text first to use it as the excerpt.</p>
+            <p><strong>On a computer:</strong> drag this to your bookmarks bar.</p>
+            <p><a class="bookmarklet-link" id="bookmarkletLink" href="#">Send to Hugo</a></p>
+            <p><strong>On an iPhone, in Safari:</strong></p>
+            <ol>
+                <li><button type="button" class="btn-link" id="copyBookmarklet">Copy the code</button></li>
+                <li>Bookmark any page and name it "Send to Hugo".</li>
+                <li>Edit that bookmark and paste the code in as its address.</li>
+                <li>On a page you want to post, open your bookmarks and tap it.</li>
+            </ol>
+            <textarea id="bookmarkletCode" readonly aria-label="Bookmarklet code" style="display: none;"></textarea>
+        </details>
+
         <button id="logout">Logout</button>
         {% endif %}
     </div>
@@ -803,7 +840,7 @@ HTML_TEMPLATE = '''
             });
             previewHTML += `<div class="preview-meta">`;
             previewHTML += `Posted on ${dateStr} | `;
-            previewHTML += `<a href="${escapeHtml(url)}" target="_blank">${source || new URL(url).hostname.replace(/^www\\./, '')}</a>`;
+            previewHTML += `<a href="${escapeHtml(url)}" target="_blank">${escapeHtml(source || new URL(url).hostname.replace(/^www\\./, ''))}</a>`;
             previewHTML += `</div>`;
 
             // Check if it's a YouTube video
@@ -842,7 +879,8 @@ HTML_TEMPLATE = '''
         function escapeHtml(text) {
             const div = document.createElement('div');
             div.textContent = text;
-            return div.innerHTML;
+            // Quotes too, since this is also used inside attributes
+            return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
         }
 
         // Preview modal functionality
@@ -1094,7 +1132,7 @@ HTML_TEMPLATE = '''
                         debugDiv.className = 'debug-output';
                         debugDiv.innerHTML = `
                             <h3>Generated Markdown File: ${data.filename}</h3>
-                            <pre>${data.debug_content}</pre>
+                            <pre>${escapeHtml(data.debug_content)}</pre>
                             ${data.image_info ? `<h3>Image would be saved as: ${data.image_info}</h3>` : ''}
                         `;
                         document.querySelector('.container').appendChild(debugDiv);
@@ -1113,6 +1151,116 @@ HTML_TEMPLATE = '''
             }
         });
         
+        // ---------- bookmarklet ----------
+
+        // This function's source is the bookmarklet, so it runs on other
+        // people's pages: it can't use anything outside itself. The page goes in
+        // the URL fragment, which never reaches a server and isn't blocked by a
+        // site's form-action policy the way a form POST can be.
+        //
+        // og: tags are ignored when og:url is for another page, because sites
+        // like YouTube leave the old tags in place as you move around.
+        function sendPage(app) {
+            const meta = (name) => {
+                const el = document.querySelector('meta[property="' + name + '"],meta[name="' + name + '"]');
+                return el ? el.content.trim() : '';
+            };
+            const absolute = (u) => {
+                try { return new URL(u, document.baseURI).href; } catch (e) { return ''; }
+            };
+            const key = (u) => {
+                const p = new URL(u);
+                return p.pathname.replace(/[/]$/, '') + '|' + p.searchParams.get('v');
+            };
+            const ogUrl = meta('og:url') && absolute(meta('og:url'));
+            const current = !ogUrl || key(ogUrl) === key(location.href);
+
+            const found = current ? [meta('og:image'), meta('twitter:image')] : [];
+            const loaded = [];
+            const waiting = [];
+            document.querySelectorAll('img').forEach((img) => {
+                const w = img.naturalWidth, h = img.naturalHeight;
+                const lazy = img.dataset.src || img.dataset.lazySrc || img.dataset.original;
+                if (w >= 200 && h >= 100) loaded.push([w * h, img.currentSrc || img.src]);
+                else if (lazy) waiting.push(lazy);
+                else if (!img.complete) waiting.push(img.currentSrc || img.src);
+            });
+            loaded.sort((a, b) => b[0] - a[0]);
+            const images = found.concat(loaded.map((x) => x[1]), waiting)
+                .filter(Boolean).map(absolute)
+                .filter((u) => /^https?:/.test(u) && !/[.]svg([?#]|$)/i.test(u));
+
+            const target = app + '/#data=' + encodeURIComponent(JSON.stringify({
+                url: location.href,
+                title: (current && meta('og:title')) || document.title,
+                excerpt: String(getSelection()).trim(),
+                images: Array.from(new Set(images)).slice(0, 30)
+            }));
+            const tab = window.open(target, '_blank');
+            if (tab) tab.opener = null;
+            else location.href = target;
+        }
+
+        function bookmarkletHref() {
+            const code = '(' + sendPage.toString().replace(/\\s*\\n\\s*/g, '\\n') + ')(' + JSON.stringify(location.origin) + ')';
+            return 'javascript:' + encodeURIComponent(code);
+        }
+
+        // Fill the form from a page the bookmarklet sent. Signed out, the
+        // fragment stays in the address until after login. Anyone can make a
+        // link like this, so treat what's in it as untrusted.
+        function applySentPage() {
+            const prefix = '#data=';
+            if (!location.hash.startsWith(prefix)) return;
+            const raw = location.hash.slice(prefix.length);
+            history.replaceState(null, '', location.pathname);
+
+            const isWebUrl = (u) => typeof u === 'string' && /^https?:/i.test(u) && URL.canParse(u);
+            const text = (v) => typeof v === 'string' ? v : '';
+            let page = null;
+            try { page = JSON.parse(decodeURIComponent(raw)); } catch (error) { /* handled below */ }
+            if (!page || !isWebUrl(page.url)) {
+                showAlert("Couldn't read the page the bookmarklet sent. Paste its URL instead.", 'error');
+                return;
+            }
+
+            document.getElementById('url').value = page.url;
+            document.getElementById('title').value = text(page.title);
+            document.getElementById('source').value = new URL(page.url).hostname.replace('www.', '');
+            document.getElementById('excerpt').value = text(page.excerpt);
+
+            const images = (Array.isArray(page.images) ? page.images : []).filter(isWebUrl);
+            if (images.length > 0) {
+                displayImages(images);
+                // This would swap the page's own images for whatever the server can fetch
+                document.getElementById('loadMoreImages').style.display = 'none';
+            } else {
+                toggleManualMode(true);
+                showAlert('No images found on that page. You can paste an image URL.', 'warning');
+            }
+        }
+
+        const bookmarkletLink = document.getElementById('bookmarkletLink');
+        bookmarkletLink.href = bookmarkletHref();
+        bookmarkletLink.addEventListener('click', (event) => event.preventDefault());
+
+        document.getElementById('copyBookmarklet').addEventListener('click', async (event) => {
+            const button = event.currentTarget;
+            try {
+                await navigator.clipboard.writeText(bookmarkletHref());
+                button.textContent = 'Copied';
+                setTimeout(() => { button.textContent = 'Copy the code'; }, 2000);
+            } catch (error) {
+                const box = document.getElementById('bookmarkletCode');
+                box.value = bookmarkletHref();
+                box.style.display = 'block';
+                box.select();
+            }
+        });
+
+        applySentPage();
+        window.addEventListener('hashchange', applySentPage);
+
         document.getElementById('logout').addEventListener('click', async () => {
             await fetch('/logout', {method: 'POST'});
             window.location.reload();
@@ -1154,7 +1302,7 @@ def fetch_url_metadata(url):
     """Fetch metadata from URL including Open Graph data"""
     try:
         headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+            'User-Agent': USER_AGENT,
             'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
             'Accept-Language': 'en-US,en;q=0.9',
             'Accept-Encoding': 'gzip, deflate, br',
@@ -1359,15 +1507,27 @@ def image_filename_for(slug, index, image_url):
     return f"{slug}{suffix}{image_extension(image_url)}"
 
 
-def download_and_process_image(image_url, filename):
-    """Download and process image"""
+def yaml_string(text):
+    """Quote text for front matter. A JSON string is also a valid YAML string."""
+    return json.dumps(text, ensure_ascii=False)
+
+
+def download_and_process_image(image_url, filename, page_url=None):
+    """Download and process image. page_url is sent as the referrer, which some sites check."""
     request_id = int(time.time() * 1000)  # Simple request ID for tracking
     logger.info(f"[{request_id}] Starting image download - URL: {image_url}, Target: {filename}")
     
     start_time = time.time()
     try:
         logger.info(f"[{request_id}] Sending HTTP request (timeout: 10s)")
-        response = requests.get(image_url, timeout=10)
+        headers = {
+            'User-Agent': USER_AGENT,
+            'Accept': 'image/webp,image/*,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+        }
+        if page_url:
+            headers['Referer'] = requests.utils.requote_uri(page_url.split('#')[0])
+        response = requests.get(image_url, headers=headers, timeout=10)
         response.raise_for_status()
         
         download_time = time.time() - start_time
@@ -1385,6 +1545,9 @@ def download_and_process_image(image_url, filename):
             background = Image.new('RGB', img.size, (255, 255, 255))
             background.paste(img, mask=img.split()[-1] if img.mode == 'RGBA' else None)
             img = background
+        elif img.mode != 'RGB' and not filename.lower().endswith('.png'):
+            # JPEG can't store palette images (GIFs, some PNGs and WebPs)
+            img = img.convert('RGB')
         
         # Resize if wider than max width
         if img.width > MAX_IMAGE_WIDTH:
@@ -1508,10 +1671,10 @@ def create_post():
     
     # Build front matter
     front_matter = f'''---
-title: "{data['title']}"
+title: {yaml_string(data['title'])}
 date: {date}
-externalLink: "{data['url']}"
-sourceUrl: "{data.get('source', '')}"'''
+externalLink: {yaml_string(data['url'])}
+sourceUrl: {yaml_string(data.get('source', ''))}'''
     
     logger.info(f"[{request_id}] Processing post - Title: {data['title']}, Slug: {slug}, Image URLs: {images or 'None'}")
 
@@ -1526,7 +1689,7 @@ sourceUrl: "{data.get('source', '')}"'''
             if not DEBUG_MODE:
                 # Download and process image
                 logger.info(f"[{request_id}] Downloading and processing image (production mode)")
-                image_data = download_and_process_image(image_url, image_filename)
+                image_data = download_and_process_image(image_url, image_filename, data['url'])
                 logger.info(f"[{request_id}] Image processing completed successfully")
             else:
                 logger.info(f"[{request_id}] Skipping image download (debug mode)")
@@ -1546,7 +1709,7 @@ sourceUrl: "{data.get('source', '')}"'''
 
     # Add excerpt if provided (independent of image)
     if data.get('excerpt'):
-        front_matter += f'\nexcerpt: "{data["excerpt"]}"'
+        front_matter += f'\nexcerpt: {yaml_string(data["excerpt"])}'
     
     front_matter += '\n--- '
     

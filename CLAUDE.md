@@ -36,6 +36,9 @@ python test_image_processing.py
 # Run image processing tests
 python test_image_processing.py
 
+# Test the bookmarklet, preview and front matter (no network needed)
+python test_bookmarklet.py
+
 # Quick image download test
 python test_image_processing.py --quick
 ```
@@ -61,6 +64,13 @@ sudo journalctl -u hugo-post -f
 - **Basic scraping**: BeautifulSoup-based extraction for Open Graph/meta tags
 - **Advanced scraping**: Playwright-based extraction for dynamic content and lazy-loaded images
 - Users can trigger "Load More Images" for sites with JavaScript-heavy image loading
+
+### Bookmarklet
+- `sendPage()` in the template is the bookmarklet's own source. It runs on other sites, so it can't use anything outside itself
+- It opens `/#data=<JSON>` with the page's URL, title, selected text and images; `applySentPage()` fills in the form
+- No endpoint or token: the fragment never reaches the server, and it survives login
+- Anyone can make such a link, so escape sent values and never submit automatically
+- After changing `sendPage()`, saved copies of the bookmarklet need replacing
 
 ### Image Processing Pipeline
 - Downloads and validates images from URLs
